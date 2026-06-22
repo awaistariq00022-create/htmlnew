@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Institutional Scalping Platform</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom Scrollbar for a cleaner look */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #111827; }
+        ::-webkit-scrollbar-thumb { background: #374151; border-radius: 4px; }
+    </style>
+</head>
+<body class="bg-gray-950 text-white font-mono min-h-screen p-4 md:p-8 flex flex-col md:flex-row gap-8 justify-center items-start">
+
+    <div class="w-full md:w-1/3 bg-gray-900 border border-gray-700 rounded-xl p-6 shadow-2xl">
+        <h3 class="text-xl font-bold mb-4 text-blue-400">Market Data Feed</h3>
+        <p class="text-xs text-gray-400 mb-6">Adjust confidence levels (0.0 to 1.0) to simulate AI Engine input.</p>
+        
+        <div class="space-y-4 text-sm">
+            <div class="flex justify-between items-center">
+                <label>Higher TF Bias</label>
+                <select id="bias" class="bg-gray-800 border border-gray-600 rounded p-1 text-white" onchange="runEngine()">
+                    <option value="BULLISH">BULLISH</option>
+                    <option value="BEARISH">BEARISH</option>
+                </select>
+            </div>
+            <div class="flex justify-between items-center">
+                <label>Asset Price</label>
+                <input type="number" id="price" value="65000" class="bg-gray-800 border border-gray-600 rounded p-1 w-24 text-right" oninput="runEngine()">
+            </div>
+
+            <hr class="border-gray-700 my-4">
+
+            <div class="grid gap-3" id="sliders">
+                </div>
+        </div>
+    </div>
+
+    <div class="w-full md:w-1/2 flex justify-center">
+        <div id="signalCard" class="w-full max-w-md bg-gray-900 border-2 border-gray-700 rounded-xl shadow-2xl overflow-hidden transition-all duration-300">
+            <div id="cardHeader" class="p-4 flex justify-between items-center bg-gray-800">
+                <div>
+                    <h2 class="text-xl font-bold text-white">BTCUSDT</h2>
+                    <span id="uiBias" class="text-xs text-gray-400">Higher TF Bias: BULLISH</span>
+                </div>
+                <div class="text-right">
+                    <div id="uiSignalType" class="text-lg font-black text-gray-400">WAITING...</div>
+                    <div class="text-xs text-white">Score: <span id="uiScore">0</span>/100</div>
+                </div>
+            </div>
+
+            <div class="p-4 space-y-4">
+                
+                <div id="noTradeAlert" class="text-center p-6 border border-gray-700 rounded bg-gray-800/50">
+                    <p class="text-yellow-500 font-bold mb-2">CAPITAL PRESERVATION ACTIVE</p>
+                    <p class="text-gray-400 text-xs">Setup failed minimum institutional criteria. Waiting for better confluence.</p>
+                </div>
+
+                <div id="tradeData" class="hidden space-y-4">
+                    <div class="grid grid-cols-2 gap-4">
+                        <div class="p-3 bg-gray-800 rounded">
+                            <span class="text-gray-400 block text-xs">Entry Price</span>
+                            <span id="uiEntry" class="text-white font-bold">0.00</span>
+                        </div>
+                        <div class="p-3 bg-gray-800 rounded">
+                            <span class="text-gray-400 block text-xs">Stop Loss</span>
+                            <span id="uiStopLoss" class="text-red-400 font-bold">0.00</span>
+                        </div>
+                    </div>
+
+                    <div class="p-3 bg-gray-800 rounded">
+                        <span class="text-gray-400 block text-xs mb-2">Take Profit Targets (RR: 1:3)</span>
+                        <div class="flex justify-between text-white text-sm">
+                            <span>TP1: <span id="uiTp1">0</span></span>
+                            <span>TP2: <span id="uiTp2">0</span></span>
+                            <span class="text-green-400 font-bold">TP3: <span id="uiTp3">0</span></span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <span class="text-gray-400 block text-xs mb-1">Execution Logic:</span>
+                        <ul id="uiReasons" class="list-disc list-inside text-xs text-gray-300 space-y-1">
+                            </ul>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. SETUP SLIDERS ---
+        const criteria = [
+            { id: "ms", name: "Market Structure", weight: 25 },
+            { id: "of_cvd", name: "Order Flow + CVD", weight: 20 },
+            { id: "liq", name: "Liquidity Sweeps", weight: 15 },
+            { id: "vp", name: "Volume Profile", weight: 10 },
+            { id: "sr", name: "Support/Resistance", weight: 10 },
+            { id: "sd", name: "Supply & Demand", weight: 5 },
+            { id: "wyckoff", name: "Wyckoff Phase", weight: 5 },
+            { id: "elliott", name: "Elliott Wave", weight: 3 },
+            { id: "dow", name: "Dow Theory", weight: 2 },
+            { id: "mtf", name: "Multi-TF Align", weight: 5 }
+        ];
+
+        const slidersContainer = document.getElementById("sliders");
+        criteria.forEach(c => {
+            slidersContainer.innerHTML += `
+                <div class="flex flex-col">
+                    <div class="flex justify-between text-xs text-gray-400">
+                        <span>${c.name} (${c.weight}%)</span>
+                        <span id="val_${c.id}">0.0</span>
+                    </div>
+                    <input type="range" id="${c.id}" min="0" max="1" step="0.1" value="0" class="w-full accent-blue-500" oninput="updateVal('${c.id}'); runEngine()">
+                </div>
+            `;
+        });
+
+        function updateVal(id) {
+            document.getElementById(`val_${id}`).innerText = document.getElementById(id).value;
+        }
+
+        // --- 2. CORE CONFLUENCE ENGINE (Ported from Python) ---
+        function runEngine() {
+            const bias = document.getElementById("bias").value;
+            const currentPrice = parseFloat(document.getElementById("price").value);
+            
+            let totalScore = 0;
+            let reasons = [];
+            let confidences = {};
+
+            // Calculate Weighted Score
+            criteria.forEach(c => {
+                let conf = parseFloat(document.getElementById(c.id).value);
+                confidences[c.id] = conf;
+                totalScore += (conf * c.weight);
+            });
+
+            // Build Explanations
+            if (confidences.ms >= 0.8) reasons.push("Market Structure Confirmed (BOS/CHoCH)");
+            if (confidences.of_cvd >= 0.8) reasons.push("Order Flow & Positive CVD Aligned");
+            if (confidences.liq >= 0.8) reasons.push("Liquidity Sweep Completed");
+            if (confidences.vp >= 0.8) reasons.push("Volume Profile Node Support");
+            if (confidences.wyckoff >= 0.8) reasons.push("Wyckoff Phase Confirmed");
+
+            // Calculate Stop Loss & TP based on 1% risk
+            const riskAmount = currentPrice * 0.01; 
+            const directionMult = bias === "BULLISH" ? 1 : -1;
+            
+            const stopLoss = currentPrice - (riskAmount * directionMult);
+            const tp1 = currentPrice + (riskAmount * directionMult);
+            const tp2 = currentPrice + ((riskAmount * 2) * directionMult);
+            const tp3 = currentPrice + ((riskAmount * 3) * directionMult);
+
+            // Output Evaluation
+            if (totalScore < 80 || confidences.ms < 0.5 || confidences.liq < 0.5) {
+                renderUI({
+                    status: "NO TRADE",
+                    score: totalScore,
+                    bias: bias
+                });
+            } else {
+                let signalType = totalScore >= 90 ? `STRONG ${bias}` : bias;
+                renderUI({
+                    status: "ACTIVE",
+                    signalType: signalType,
+                    score: totalScore,
+                    bias: bias,
+                    entry: currentPrice,
+                    stopLoss: stopLoss,
+                    tp1: tp1, tp2: tp2, tp3: tp3,
+                    reasons: reasons
+                });
+            }
+        }
+
+        // --- 3. FRONTEND RENDERER (Ported from React) ---
+        function renderUI(data) {
+            const card = document.getElementById("signalCard");
+            const header = document.getElementById("cardHeader");
+            const noTradeAlert = document.getElementById("noTradeAlert");
+            const tradeData = document.getElementById("tradeData");
+
+            document.getElementById("uiScore").innerText = data.score.toFixed(1);
+            document.getElementById("uiBias").innerText = `Higher TF Bias: ${data.bias}`;
+
+            if (data.status === "NO TRADE") {
+                card.className = "w-full max-w-md bg-gray-900 border-2 border-gray-700 rounded-xl shadow-2xl overflow-hidden transition-all duration-300";
+                header.className = "p-4 flex justify-between items-center bg-gray-800";
+                document.getElementById("uiSignalType").innerText = "NO TRADE";
+                document.getElementById("uiSignalType").className = "text-lg font-black text-gray-400";
+                
+                noTradeAlert.classList.remove("hidden");
+                tradeData.classList.add("hidden");
+            } else {
+                const isBullish = data.bias === "BULLISH";
+                const colorCode = isBullish ? "green" : "red";
+                
+                card.className = `w-full max-w-md bg-gray-900 border-2 border-${colorCode}-500 rounded-xl shadow-2xl overflow-hidden transition-all duration-300`;
+                header.className = `p-4 flex justify-between items-center bg-${colorCode}-900/30`;
+                
+                document.getElementById("uiSignalType").innerText = data.signalType;
+                document.getElementById("uiSignalType").className = `text-lg font-black text-${colorCode}-400`;
+                
+                document.getElementById("uiEntry").innerText = data.entry.toFixed(2);
+                document.getElementById("uiStopLoss").innerText = data.stopLoss.toFixed(2);
+                document.getElementById("uiTp1").innerText = data.tp1.toFixed(2);
+                document.getElementById("uiTp2").innerText = data.tp2.toFixed(2);
+                document.getElementById("uiTp3").innerText = data.tp3.toFixed(2);
+
+                const reasonsUl = document.getElementById("uiReasons");
+                reasonsUl.innerHTML = "";
+                data.reasons.forEach(r => {
+                    reasonsUl.innerHTML += `<li>${r}</li>`;
+                });
+
+                noTradeAlert.classList.add("hidden");
+                tradeData.classList.remove("hidden");
+            }
+        }
+
+        // Initialize
+        runEngine();
+    </script>
+</body>
+</html>
